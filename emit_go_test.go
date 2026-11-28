@@ -1124,3 +1124,50 @@ func main() {
 		t.Fatalf("wrong real runtime output: got %q, want %q", got, want)
 	}
 }
+
+// F32 + fabs/fmin2/fmax2: the scalar the engine side (SHANKPIT's sp_map.prn etc.) speaks. A map/rules
+// contract shared with GFD's Go server has to stay float32 end to end, so the emitted Go is compiled and
+// run here, not just string-matched.
+func TestEmitGoF32EndToEndBuildsAndRuns(t *testing.T) {
+	src := `(defn in-box [(px : F32) (bx : F32) (bw : F32)] : Bool (<= (fabs (- px bx)) (/ bw 2.0)))
+(defn lo [(a : F32) (b : F32)] : F32 (fmin2 a b))
+(defn hi [(a : F32) (b : F32)] : F32 (fmax2 a b))`
+	g, err := buildGo(t, src)
+	if err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	if !strings.Contains(g, "float32") {
+		t.Fatalf("expected float32 in output:\n%s", g)
+	}
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(dir+"/burrowgen", 0o755))
+	must(os.WriteFile(dir+"/burrowgen/g.go", []byte(g), 0o644))
+	must(os.WriteFile(dir+"/go.mod", []byte("module probe\n\ngo 1.21\n"), 0o644))
+	must(os.WriteFile(dir+"/main.go", []byte(`package main
+
+import (
+	"fmt"
+	"probe/burrowgen"
+)
+
+func main() {
+	fmt.Println(burrowgen.InBox(3, 0, 8), burrowgen.InBox(-4.5, 0, 8), burrowgen.Lo(2.5, -1), burrowgen.Hi(2.5, -1))
+}
+`), 0o644))
+	cmd := exec.Command("go", "run", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go run: %v\n%s\n%s", err, out, g)
+	}
+	if strings.TrimSpace(string(out)) != "true false -1 2.5" {
+		t.Fatalf("got %q", out)
+	}
+}

@@ -1,3 +1,6 @@
+## 2026-11-28 (1)
+- feat(emit_go): F32 -> float32, plus fabs / fmin2 / fmax2 (closures, no math import, no float64 widening). SHANKPIT's engine is F32 throughout; the shared worldmap contract in PARENA (stdlib/worldmap) needs the Go side to compute the same float32 results as the C/wasm side. End-to-end test builds and runs the emitted Go. (session: sess-20261128-0210-7f8701d8)
+
 ## 2026-09-04 (1)
 - docs: real first host adoption of the Go emission target (Phase 6) recorded in NORTHSTAR.md --
   GoblinFoxDragon's `server/modevent` (GFD-x-123/124) compiled `PARENA/stdlib/gfd/nm_bonus_mod.prn`

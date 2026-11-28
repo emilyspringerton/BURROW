@@ -86,13 +86,18 @@ func resolveGoType(typeName string, knownStructs map[string]bool) (string, error
 		return "bool", nil
 	case "F64":
 		return "float64", nil
+	case "F32":
+		// F32 -> float32: the engine-side scalar. SHANKPIT's whole world (positions, box extents, ray
+		// maths) is F32, so a shared map/rules contract has to speak it natively in Go too, not widen to
+		// F64 at the boundary and quietly diverge from what the C/wasm engine computes.
+		return "float32", nil
 	case "String":
 		return "string", nil
 	default:
 		if knownStructs[typeName] {
 			return mangleGo(typeName), nil
 		}
-		return "", errors.New("emit_go: unsupported parameter/return type (v0 only understands I32/F64/Bool/String/Unit, or a registered defstruct type)")
+		return "", errors.New("emit_go: unsupported parameter/return type (v0 only understands I32/F32/F64/Bool/String/Unit, or a registered defstruct type)")
 	}
 }
 
@@ -643,6 +648,35 @@ func emitGoExpr(expr *Node, scope *emitGoScope) (string, error) {
 			return "", err
 		}
 		return "(!(" + inner + "))", nil
+	}
+
+	// fabs / fmin2 / fmax2 -- the float helpers PARENA's own stdlib uses (sp_map.prn etc.). Emitted as
+	// immediately-invoked closures over the already-emitted operands: no `math` import, no float64
+	// widening (math.Abs is float64-only), so F32 stays F32 end to end.
+	if head == "fabs" || head == "fmin2" || head == "fmax2" {
+		want := 2
+		if head == "fabs" {
+			want = 1
+		}
+		if len(expr.Children) != want+1 {
+			return "", errors.New("emit_go: " + head + " takes exactly " + itoa(want) + " operand(s)")
+		}
+		a, err := emitGoExpr(expr.Children[1], scope)
+		if err != nil {
+			return "", err
+		}
+		if head == "fabs" {
+			return "func(v float32) float32 { if v < 0 { return -v }; return v }(" + a + ")", nil
+		}
+		b, err := emitGoExpr(expr.Children[2], scope)
+		if err != nil {
+			return "", err
+		}
+		cmp := "<"
+		if head == "fmax2" {
+			cmp = ">"
+		}
+		return "func(a, b float32) float32 { if a " + cmp + " b { return a }; return b }(" + a + ", " + b + ")", nil
 	}
 
 	if goOp, ok := goBinopTable[head]; ok {
