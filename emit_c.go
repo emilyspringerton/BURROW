@@ -59,13 +59,15 @@ func resolveCType(typeName string, knownStructs map[string]bool) (string, error)
 		return "int", nil
 	case "F64":
 		return "double", nil
+	case "F32":
+		return "float", nil
 	case "String":
 		return "char *", nil
 	default:
 		if knownStructs[typeName] {
 			return mangleC(typeName), nil
 		}
-		return "", errors.New("emit_c: unsupported parameter/return type (v0 only understands I32/F64/Bool/String/Unit, or a registered defstruct type)")
+		return "", errors.New("emit_c: unsupported parameter/return type (v0 only understands I32/F32/F64/Bool/String/Unit, or a registered defstruct type)")
 	}
 }
 
@@ -110,6 +112,16 @@ func emitCExpr(expr *Node, scope *emitCScope) (string, error) {
 		return expr.Text, nil
 	}
 	if expr.Type == NodeSymbol {
+		// Bool literals: Bool is C int here (see resolveCType), so true/false are 1/0 -- same gap the Go
+		// target closed; a rules module returning a Bool needs them.
+		if !scope.localParams[expr.Text] && !scope.knownDefns[expr.Text] {
+			if expr.Text == "true" {
+				return "1", nil
+			}
+			if expr.Text == "false" {
+				return "0", nil
+			}
+		}
 		if !scope.localParams[expr.Text] && !scope.knownDefns[expr.Text] {
 			return "", errors.New("emit_c: unknown identifier '" + expr.Text + "' at line " + itoa(expr.Line))
 		}
@@ -155,6 +167,35 @@ func emitCExpr(expr *Node, scope *emitCScope) (string, error) {
 			return "", err
 		}
 		return "(!(" + inner + "))", nil
+	}
+
+	// fabs / fmin2 / fmax2: same helpers the Go target emits, as C expressions over float. Operands are
+	// bound once (statement expressions would be GNU-only; these are plain ternaries over a pure
+	// operand, and v0 operands have no side effects, so double evaluation is safe and portable C99).
+	if head == "fabs" || head == "fmin2" || head == "fmax2" {
+		want := 2
+		if head == "fabs" {
+			want = 1
+		}
+		if len(expr.Children) != want+1 {
+			return "", errors.New("emit_c: " + head + " takes exactly " + itoa(want) + " operand(s)")
+		}
+		a, err := emitCExpr(expr.Children[1], scope)
+		if err != nil {
+			return "", err
+		}
+		if head == "fabs" {
+			return "((" + a + ") < 0 ? -(" + a + ") : (" + a + "))", nil
+		}
+		b, err := emitCExpr(expr.Children[2], scope)
+		if err != nil {
+			return "", err
+		}
+		cmp := "<"
+		if head == "fmax2" {
+			cmp = ">"
+		}
+		return "((" + a + ") " + cmp + " (" + b + ") ? (" + a + ") : (" + b + "))", nil
 	}
 
 	if cOp, ok := cBinopTable[head]; ok {
